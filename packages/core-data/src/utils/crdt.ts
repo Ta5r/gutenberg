@@ -511,7 +511,8 @@ export function getPostChangesFromCRDTDoc(
 	// so block edit components receive the same types as locally-created blocks.
 	if ( changes.blocks ) {
 		changes.blocks = deserializeBlockAttributes(
-			changes.blocks as Block[]
+			changes.blocks as Block[],
+			editedRecord.blocks
 		);
 	}
 

@@ -1711,4 +1711,138 @@ describe( 'selection after a deferred edit merges with a remote change', () => {
 			peer.destroy();
 		}
 	} );
+
+	describe( 'block identity preservation across remote changes', () => {
+		it( 'reuses unchanged block objects, attributes, and innerBlocks when a sibling block changes', () => {
+			const doc = new Y.Doc();
+			const syncedProperties = new Set( [ 'blocks' ] );
+
+			const initialBlocks = [
+				{
+					clientId: 'block-1',
+					name: 'core/paragraph',
+					isValid: true,
+					attributes: {
+						content: RichTextData.fromHTMLString( 'First' ),
+					},
+					innerBlocks: [],
+				},
+				{
+					clientId: 'block-2',
+					name: 'core/group',
+					isValid: true,
+					attributes: {
+						tagName: 'div',
+					},
+					innerBlocks: [
+						{
+							clientId: 'block-2-child',
+							name: 'core/paragraph',
+							isValid: true,
+							attributes: {
+								content:
+									RichTextData.fromHTMLString( 'Nested' ),
+							},
+							innerBlocks: [],
+						},
+					],
+				},
+				{
+					clientId: 'block-3',
+					name: 'core/paragraph',
+					isValid: true,
+					attributes: {
+						content: RichTextData.fromHTMLString( 'Third' ),
+					},
+					innerBlocks: [],
+				},
+			];
+
+			applyPostChangesToCRDTDoc(
+				doc,
+				{ blocks: initialBlocks as unknown as Post[ 'blocks' ] },
+				syncedProperties
+			);
+
+			// First read populates RichTextData from CRDT.
+			const editedRecord = {
+				blocks: getPostChangesFromCRDTDoc(
+					doc,
+					{} as unknown as Post,
+					syncedProperties
+				).blocks,
+			} as unknown as Post;
+
+			// Simulate a remote keystroke on block-3 only.
+			const ymap = getRootMap< YPostRecord >( doc, CRDT_RECORD_MAP_KEY );
+			const yblock3 = ymap.get( 'blocks' )!.get( 2 );
+			const ytext3 = yblock3
+				.get( 'attributes' )!
+				.get( 'content' ) as Y.Text;
+			ytext3.insert( 5, '!' );
+
+			const changes = getPostChangesFromCRDTDoc(
+				doc,
+				editedRecord,
+				syncedProperties
+			);
+
+			expect( changes.blocks ).toBeDefined();
+			expect( changes.blocks ).not.toBe( editedRecord.blocks );
+			expect( changes.blocks![ 0 ] ).toBe( editedRecord.blocks[ 0 ] );
+			expect( changes.blocks![ 1 ] ).toBe( editedRecord.blocks[ 1 ] );
+			expect( changes.blocks![ 1 ].innerBlocks ).toBe(
+				editedRecord.blocks[ 1 ].innerBlocks
+			);
+			expect( changes.blocks![ 1 ].innerBlocks[ 0 ] ).toBe(
+				editedRecord.blocks[ 1 ].innerBlocks[ 0 ]
+			);
+			expect( changes.blocks![ 2 ] ).not.toBe( editedRecord.blocks[ 2 ] );
+			expect(
+				(
+					changes.blocks![ 2 ].attributes.content as RichTextData
+				 ).toHTMLString()
+			).toBe( 'Third!' );
+		} );
+
+		it( 'reuses the blocks array itself when no block changed', () => {
+			const doc = new Y.Doc();
+			const syncedProperties = new Set( [ 'blocks' ] );
+
+			applyPostChangesToCRDTDoc(
+				doc,
+				{
+					blocks: [
+						{
+							clientId: 'block-1',
+							name: 'core/paragraph',
+							isValid: true,
+							attributes: {
+								content:
+									RichTextData.fromHTMLString( 'Unchanged' ),
+							},
+							innerBlocks: [],
+						},
+					] as unknown as Post[ 'blocks' ],
+				},
+				syncedProperties
+			);
+
+			const editedRecord = {
+				blocks: getPostChangesFromCRDTDoc(
+					doc,
+					{} as unknown as Post,
+					syncedProperties
+				).blocks,
+			} as unknown as Post;
+
+			const changes = getPostChangesFromCRDTDoc(
+				doc,
+				editedRecord,
+				syncedProperties
+			);
+
+			expect( changes.blocks ).toBe( editedRecord.blocks );
+		} );
+	} );
 } );

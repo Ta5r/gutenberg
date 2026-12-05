@@ -88,6 +88,98 @@ interface MergeCrdtBlocksOptions {
 export type MergeCursorPosition = WPBlockSelection | null;
 
 const serializableBlocksCache = new WeakMap< WeakKey, Block[] >();
+const richTextHtmlCache = new WeakMap< RichTextData, string >();
+
+function getRichTextHTML( value: RichTextData ): string {
+	let html = richTextHtmlCache.get( value );
+	if ( html === undefined ) {
+		html = value.toHTMLString();
+		richTextHtmlCache.set( value, html );
+	}
+	return html;
+}
+
+function areAttributeValuesEqual( a: unknown, b: unknown ): boolean {
+	if ( a === b ) {
+		return true;
+	}
+
+	if ( a instanceof RichTextData && b instanceof RichTextData ) {
+		return getRichTextHTML( a ) === getRichTextHTML( b );
+	}
+
+	if ( Array.isArray( a ) && Array.isArray( b ) ) {
+		return (
+			a.length === b.length &&
+			a.every( ( item, index ) =>
+				areAttributeValuesEqual( item, b[ index ] )
+			)
+		);
+	}
+
+	if (
+		a &&
+		b &&
+		typeof a === 'object' &&
+		typeof b === 'object' &&
+		! ( a instanceof RichTextData ) &&
+		! ( b instanceof RichTextData )
+	) {
+		const keysA = Object.keys( a );
+		const keysB = Object.keys( b );
+		if ( keysA.length !== keysB.length ) {
+			return false;
+		}
+		return keysA.every(
+			( key ) =>
+				Object.prototype.hasOwnProperty.call( b, key ) &&
+				areAttributeValuesEqual(
+					( a as Record< string, unknown > )[ key ],
+					( b as Record< string, unknown > )[ key ]
+				)
+		);
+	}
+
+	return false;
+}
+
+function indexBlocksByClientId(
+	blocks: Block[],
+	map: Map< string, Block > = new Map()
+): Map< string, Block > {
+	for ( const block of blocks ) {
+		if ( block.clientId ) {
+			map.set( block.clientId, block );
+		}
+		if ( block.innerBlocks?.length ) {
+			indexBlocksByClientId( block.innerBlocks, map );
+		}
+	}
+	return map;
+}
+
+function areBlockMetaFieldsEqual( blockA: Block, blockB: Block ): boolean {
+	const ignoredKeys = new Set( [
+		'attributes',
+		'innerBlocks',
+		'validationIssues',
+	] );
+	const keys = new Set( [
+		...Object.keys( blockA ),
+		...Object.keys( blockB ),
+	] ) as Set< keyof Block >;
+
+	for ( const key of keys ) {
+		if ( ignoredKeys.has( key ) ) {
+			continue;
+		}
+		if ( ! fastDeepEqual( blockA[ key ], blockB[ key ] ) ) {
+			return false;
+		}
+	}
+
+	return true;
+}
 
 /**
  * Recursively walk an attribute value and convert any RichTextData instances
@@ -220,38 +312,125 @@ function deserializeAttributeValue(
  * function restores them to RichTextData instances so that block edit
  * components that rely on RichTextData methods (e.g. `.text`) work correctly.
  *
- * @param blocks Blocks as extracted from the CRDT document via toJSON().
+ * When `previousBlocks` is provided, unchanged block objects, attribute maps,
+ * and innerBlocks arrays are preserved by reference so downstream stores (such
+ * as block-editor's RESET_BLOCKS) can skip re-rendering untouched blocks.
+ *
+ * @param blocks         Blocks as extracted from the CRDT document via toJSON().
+ * @param previousBlocks Optional existing local blocks to reuse when unchanged.
  * @return Blocks with rich-text attributes restored to RichTextData.
  */
-export function deserializeBlockAttributes( blocks: Block[] ): Block[] {
-	return blocks.map( ( block: Block ) => {
-		const { name, innerBlocks, ...rest } = block;
+export function deserializeBlockAttributes(
+	blocks: Block[],
+	previousBlocks?: Block[]
+): Block[] {
+	const previousByClientId = previousBlocks
+		? indexBlocksByClientId( previousBlocks )
+		: undefined;
 
-		// Put the items of lists of unique items back into their attributes.
-		const attributes = collapseUniqueLists(
-			block.attributes,
-			getBlockUniqueLists( name )
-		);
-		const newAttributes = { ...attributes };
+	function deserializeList(
+		currentBlocks: Block[],
+		previousList?: Block[]
+	): Block[] {
+		const nextBlocks = currentBlocks.map( ( block: Block ) => {
+			const { name, innerBlocks, ...rest } = block;
+			const previousBlock = block.clientId
+				? previousByClientId?.get( block.clientId )
+				: undefined;
 
-		for ( const [ key, value ] of Object.entries( attributes ) ) {
-			const schema = getBlockAttributeSchema( name, key );
+			// Put the items of lists of unique items back into their attributes.
+			const attributes = collapseUniqueLists(
+				block.attributes,
+				getBlockUniqueLists( name )
+			);
+			const newAttributes: BlockAttributes = { ...attributes };
 
-			if ( schema ) {
-				newAttributes[ key ] = deserializeAttributeValue(
-					schema,
-					value
-				);
+			for ( const [ key, value ] of Object.entries( attributes ) ) {
+				const schema = getBlockAttributeSchema( name, key );
+
+				if ( schema ) {
+					newAttributes[ key ] = deserializeAttributeValue(
+						schema,
+						value
+					);
+				}
 			}
+
+			let resolvedAttributes = newAttributes;
+			if ( previousBlock?.attributes ) {
+				const prevAttrs = previousBlock.attributes;
+				let allNonLocalMatch = true;
+
+				for ( const [ key, value ] of Object.entries(
+					newAttributes
+				) ) {
+					if (
+						Object.prototype.hasOwnProperty.call(
+							prevAttrs,
+							key
+						) &&
+						areAttributeValuesEqual( value, prevAttrs[ key ] )
+					) {
+						newAttributes[ key ] = prevAttrs[ key ];
+					} else {
+						allNonLocalMatch = false;
+					}
+				}
+
+				if ( allNonLocalMatch ) {
+					for ( const key of Object.keys( prevAttrs ) ) {
+						if (
+							! Object.prototype.hasOwnProperty.call(
+								newAttributes,
+								key
+							) &&
+							! isLocalAttribute( name, key )
+						) {
+							allNonLocalMatch = false;
+							break;
+						}
+					}
+				}
+
+				if ( allNonLocalMatch ) {
+					resolvedAttributes = prevAttrs;
+				}
+			}
+
+			const resolvedInnerBlocks = deserializeList(
+				innerBlocks ?? [],
+				previousBlock?.innerBlocks
+			);
+
+			if (
+				previousBlock &&
+				resolvedAttributes === previousBlock.attributes &&
+				resolvedInnerBlocks === previousBlock.innerBlocks &&
+				areBlockMetaFieldsEqual( block, previousBlock )
+			) {
+				return previousBlock;
+			}
+
+			return {
+				...rest,
+				name,
+				attributes: resolvedAttributes,
+				innerBlocks: resolvedInnerBlocks,
+			};
+		} );
+
+		if (
+			previousList &&
+			nextBlocks.length === previousList.length &&
+			nextBlocks.every( ( b, i ) => b === previousList[ i ] )
+		) {
+			return previousList;
 		}
 
-		return {
-			...rest,
-			name,
-			attributes: newAttributes,
-			innerBlocks: deserializeBlockAttributes( innerBlocks ?? [] ),
-		};
-	} );
+		return nextBlocks;
+	}
+
+	return deserializeList( blocks, previousBlocks );
 }
 
 /**
