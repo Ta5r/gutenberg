@@ -17,6 +17,7 @@ import PostRevisionSummary from './post-revision-summary';
 import PostTaxonomiesPanel from '../post-taxonomies/panel';
 import PostTransformPanel from '../post-transform-panel';
 import SidebarHeader from './header';
+import ExitOriginalPanel from './exit-original-panel';
 import TemplateActionsPanel from '../template-actions-panel';
 import TemplateContentPanel from '../template-content-panel';
 import TemplatePartContentPanel from '../template-part-content-panel';
@@ -80,6 +81,7 @@ function Sidebar( {
 		tabContent = (
 			<>
 				<DataFormPostSummary onActionPerformed={ onActionPerformed } />
+				<ExitOriginalPanel />
 				<PluginDocumentSettingPanel.Slot />
 				<TemplateContentPanel />
 				<TemplateActionsPanel />

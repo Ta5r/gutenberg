@@ -33,6 +33,10 @@
 		color: $gray-700;
 		font-size: var(--wpds-typography-font-size-md);
 	}
+
+	&__exit-original-button {
+		justify-content: center;
+	}
 }
 
 // TODO: These styles should be absorbed by DataForm API.
