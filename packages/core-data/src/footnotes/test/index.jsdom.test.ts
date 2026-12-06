@@ -1,6 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	afterAll,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from 'vitest';
 import warning from '@wordpress/warning';
-import type { Block } from '@wordpress/blocks';
+import { type Block } from '@wordpress/blocks';
+import {
+	RichTextData,
+	registerFormatType,
+	unregisterFormatType,
+} from '@wordpress/rich-text';
 import { updateFootnotesFromMeta } from '../';
 import getFootnotesOrder from '../get-footnotes-order';
 
@@ -13,6 +26,14 @@ vi.mock( import( '../get-footnotes-order' ), async ( importOriginal ) => {
 	const actual = await importOriginal();
 	return { default: vi.fn( actual.default ) };
 } );
+
+vi.mock( import( '../get-rich-text-values-cached' ), () => ( {
+	default: vi.fn( ( block: Block ) =>
+		block?.attributes?.content
+			? [ block.attributes.content as RichTextData ]
+			: []
+	),
+} ) );
 
 describe( 'updateFootnotesFromMeta', () => {
 	const blocks: Array< Block > = [];
@@ -78,6 +99,105 @@ describe( 'updateFootnotesFromMeta', () => {
 			expect(
 				updateFootnotesFromMeta( blocks, { footnotes: 'null' } )
 			).toEqual( { blocks } );
+		} );
+	} );
+
+	describe( 'reused footnote references', () => {
+		beforeAll( () => {
+			registerFormatType( 'core/footnote', {
+				title: 'Footnote',
+				tagName: 'sup',
+				className: 'fn',
+				attributes: {
+					'data-fn': 'data-fn',
+				},
+				interactive: true,
+				contentEditable: false,
+			} );
+		} );
+
+		afterAll( () => {
+			unregisterFormatType( 'core/footnote' );
+		} );
+
+		it( 'deduplicates repeated footnote references in getFootnotesOrder', () => {
+			const repeatedBlocks = [
+				{
+					clientId: '1',
+					name: 'core/paragraph',
+					isValid: true,
+					attributes: {
+						content: RichTextData.fromHTMLString(
+							'First <sup data-fn="fn-a" class="fn"><a href="#fn-a" id="fn-a-link">1</a></sup> and second <sup data-fn="fn-b" class="fn"><a href="#fn-b" id="fn-b-link">2</a></sup>.'
+						),
+					},
+					innerBlocks: [],
+				},
+				{
+					clientId: '2',
+					name: 'core/paragraph',
+					isValid: true,
+					attributes: {
+						content: RichTextData.fromHTMLString(
+							'Reused <sup data-fn="fn-a" class="fn"><a href="#fn-a" id="fn-a-link">1</a></sup>.'
+						),
+					},
+					innerBlocks: [],
+				},
+			] as unknown as Array< Block >;
+
+			expect( getFootnotesOrder( repeatedBlocks ) ).toEqual( [
+				'fn-a',
+				'fn-b',
+			] );
+		} );
+
+		it( 'keeps a single meta entry when the same footnote is referenced multiple times', () => {
+			vi.mocked( getFootnotesOrder ).mockReturnValueOnce( [
+				'fn-a',
+				'fn-b',
+				'fn-a',
+			] );
+
+			const result = updateFootnotesFromMeta(
+				[
+					{
+						clientId: '1',
+						name: 'core/paragraph',
+						isValid: true,
+						attributes: {
+							content:
+								'One <sup data-fn="fn-b" class="fn"><a href="#fn-b" id="fn-b-link">1</a></sup>',
+						},
+						innerBlocks: [],
+					},
+					{
+						clientId: '2',
+						name: 'core/paragraph',
+						isValid: true,
+						attributes: {
+							content:
+								'Two <sup data-fn="fn-a" class="fn"><a href="#fn-a" id="fn-a-link">2</a></sup> and <sup data-fn="fn-a" class="fn"><a href="#fn-a" id="fn-a-link">2</a></sup>',
+						},
+						innerBlocks: [],
+					},
+				] as unknown as Array< Block >,
+				{
+					footnotes: JSON.stringify( [
+						{ id: 'fn-b', content: 'Source B' },
+						{ id: 'fn-a', content: 'Source A' },
+					] ),
+				}
+			);
+
+			expect( JSON.parse( result.meta?.footnotes as string ) ).toEqual( [
+				{ id: 'fn-a', content: 'Source A' },
+				{ id: 'fn-b', content: 'Source B' },
+			] );
+			expect( result.blocks[ 0 ].attributes.content ).toContain( '>2<' );
+			expect( result.blocks[ 1 ].attributes.content ).toContain(
+				'>1</a></sup> and <sup data-fn="fn-a" class="fn"><a href="#fn-a" id="fn-a-link">1</a></sup>'
+			);
 		} );
 	} );
 } );

@@ -32,7 +32,7 @@ export function updateFootnotesFromMeta(
 		return output;
 	}
 
-	const newOrder = getFootnotesOrder( blocks );
+	const newOrder = Array.from( new Set( getFootnotesOrder( blocks ) ) );
 
 	// This meta is a string that something else may have written: a plugin, an
 	// import, or a direct database edit can leave it malformed or holding

@@ -33,5 +33,7 @@ export default function getFootnotesOrder(
 	// deeper inner blocks, this will not work since it's possible to have both
 	// inner blocks and block attributes, so order needs to be computed from the
 	// Edit functions as a whole.
-	return blocks.flatMap( getBlockFootnotesOrder );
+	// Deduplicate while preserving order of first appearance so a footnote
+	// referenced multiple times (e.g. copy-pasted) appears only once in meta.
+	return Array.from( new Set( blocks.flatMap( getBlockFootnotesOrder ) ) );
 }
