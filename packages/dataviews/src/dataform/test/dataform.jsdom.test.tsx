@@ -366,6 +366,7 @@ describe( 'DataForm component', () => {
 						id: 'title',
 						children: [ 'title', 'author' ],
 						label: "Title and author's name",
+						description: 'Primary identifying details.',
 					},
 				],
 			};
@@ -379,8 +380,72 @@ describe( 'DataForm component', () => {
 				/>
 			);
 
+			const group = screen.getByRole( 'group', {
+				name: "Title and author's name",
+			} );
+			expect( group ).toBeInTheDocument();
+			expect( group.tagName ).toBe( 'FIELDSET' );
 			expect(
-				screen.getByText( "Title and author's name" )
+				screen.getByText( 'Primary identifying details.' )
+			).toBeInTheDocument();
+		} );
+
+		it( 'should keep a visually hidden legend when labelPosition is none on combined fields', () => {
+			const formWithHiddenGroupLegend = {
+				layout: {
+					type: 'regular' as const,
+					labelPosition: 'none' as const,
+				},
+				fields: [
+					{
+						id: 'title',
+						children: [ 'title', 'author' ],
+						label: 'Hidden group legend',
+					},
+				],
+			};
+
+			render(
+				<Dataform
+					onChange={ noop }
+					fields={ fields }
+					form={ formWithHiddenGroupLegend }
+					data={ data }
+				/>
+			);
+
+			expect(
+				screen.getByRole( 'group', { name: 'Hidden group legend' } )
+			).toBeInTheDocument();
+		} );
+
+		it( 'should render combined fields as semantic fieldset and legend in row layout', () => {
+			const formWithRowGroup = {
+				fields: [
+					{
+						id: 'title',
+						children: [ 'title', 'author' ],
+						label: 'Row group',
+						description: 'Displayed side by side.',
+						layout: { type: 'row' as const },
+					},
+				],
+			};
+
+			render(
+				<Dataform
+					onChange={ noop }
+					fields={ fields }
+					form={ formWithRowGroup }
+					data={ data }
+				/>
+			);
+
+			const group = screen.getByRole( 'group', { name: 'Row group' } );
+			expect( group ).toBeInTheDocument();
+			expect( group.tagName ).toBe( 'FIELDSET' );
+			expect(
+				screen.getByText( 'Displayed side by side.' )
 			).toBeInTheDocument();
 		} );
 	} );

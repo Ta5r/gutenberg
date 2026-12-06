@@ -1,5 +1,5 @@
 import { __experimentalHeading as Heading } from '@wordpress/components';
-import { Stack } from '@wordpress/ui';
+import { Stack, Text, VisuallyHidden } from '@wordpress/ui';
 import type {
 	FieldLayoutProps,
 	NormalizedForm,
@@ -47,9 +47,24 @@ export default function FormRowField< Item >( {
 		};
 
 		return (
-			<div className="dataforms-layouts-row__field">
-				{ ! hideLabelFromVision && field.label && (
-					<Header title={ field.label } />
+			<fieldset className="dataforms-layouts-row__field dataforms-layouts-row__group">
+				{ field.label &&
+					( hideLabelFromVision ? (
+						<VisuallyHidden render={ <legend /> }>
+							{ field.label }
+						</VisuallyHidden>
+					) : (
+						<legend className="dataforms-layouts-row__group-legend">
+							<Header title={ field.label } />
+						</legend>
+					) ) }
+				{ field.description && (
+					<Text
+						variant="muted"
+						className="dataforms-layouts-row__group-description"
+					>
+						{ field.description }
+					</Text>
 				) }
 				<Stack direction="row" align={ layout.alignment } gap="lg">
 					<DataFormLayout
@@ -77,7 +92,7 @@ export default function FormRowField< Item >( {
 						) }
 					</DataFormLayout>
 				</Stack>
-			</div>
+			</fieldset>
 		);
 	}
 

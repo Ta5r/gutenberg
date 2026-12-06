@@ -4,7 +4,7 @@ import {
 	__experimentalHeading as Heading,
 	BaseControl,
 } from '@wordpress/components';
-import { Stack } from '@wordpress/ui';
+import { Stack, Text, VisuallyHidden } from '@wordpress/ui';
 import type {
 	FieldLayoutProps,
 	NormalizedForm,
@@ -51,10 +51,28 @@ export default function FormRegularField< Item >( {
 	);
 
 	if ( !! field.children ) {
+		const isLegendHidden =
+			hideLabelFromVision || layout.labelPosition === 'none';
+
 		return (
-			<>
-				{ ! hideLabelFromVision && field.label && (
-					<Header title={ field.label } />
+			<fieldset className="dataforms-layouts-regular__group">
+				{ field.label &&
+					( isLegendHidden ? (
+						<VisuallyHidden render={ <legend /> }>
+							{ field.label }
+						</VisuallyHidden>
+					) : (
+						<legend className="dataforms-layouts-regular__group-legend">
+							<Header title={ field.label } />
+						</legend>
+					) ) }
+				{ field.description && (
+					<Text
+						variant="muted"
+						className="dataforms-layouts-regular__group-description"
+					>
+						{ field.description }
+					</Text>
 				) }
 				<DataFormLayout
 					data={ data }
@@ -62,7 +80,7 @@ export default function FormRegularField< Item >( {
 					onChange={ onChange }
 					validity={ validity?.children }
 				/>
-			</>
+			</fieldset>
 		);
 	}
 
