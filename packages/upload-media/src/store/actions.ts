@@ -16,6 +16,7 @@ import type {
 	State,
 } from './types';
 import { ItemStatus, OperationType, Type } from './types';
+import { OPERATION_CONCURRENCY_LIMITS } from './constants';
 import {
 	calculateRetryDelay,
 	clearRetryTimer,
@@ -244,20 +245,12 @@ export function cancelItem( id: QueueItemId, error: Error, silent = false ) {
 		// A concurrency slot just freed up. Kick any items that were
 		// waiting in the queue, mirroring finishOperation's behavior.
 		if (
-			currentOperation === OperationType.ResizeCrop ||
-			currentOperation === OperationType.Rotate
+			currentOperation &&
+			OPERATION_CONCURRENCY_LIMITS[ currentOperation ]
 		) {
-			for ( const pending of select.getPendingImageProcessing() ) {
-				dispatch.processItem( pending.id );
-			}
-		}
-		if ( currentOperation === OperationType.Upload ) {
-			for ( const pending of select.getPendingUploads() ) {
-				dispatch.processItem( pending.id );
-			}
-		}
-		if ( currentOperation === OperationType.TranscodeGif ) {
-			for ( const pending of select.getPendingVideoProcessing() ) {
+			for ( const pending of select.getPendingItemsForOperation(
+				currentOperation
+			) ) {
 				dispatch.processItem( pending.id );
 			}
 		}
@@ -270,7 +263,9 @@ export function cancelItem( id: QueueItemId, error: Error, silent = false ) {
 			currentOperation === OperationType.Rotate ||
 			currentOperation === OperationType.TranscodeImage
 		) {
-			maybeRecycleVipsWorker( select.getActiveImageProcessingCount() );
+			maybeRecycleVipsWorker(
+				select.getActiveCountForOperation( OperationType.ResizeCrop )
+			);
 		}
 
 		// If this was a child sideload item, handle the parent.

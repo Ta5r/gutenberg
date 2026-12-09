@@ -1,11 +1,12 @@
 import {
 	type BatchId,
-	OperationType,
+	type OperationType,
 	type QueueItem,
 	type QueueItemId,
 	type State,
 	type UploadWarning,
 } from './types';
+import { OPERATION_CONCURRENCY_LIMITS } from './constants';
 
 /**
  * Returns all items currently being uploaded.
@@ -102,111 +103,80 @@ export function getBlobUrls( state: State, id: QueueItemId ): string[] {
 }
 
 /**
- * Returns the number of items currently uploading.
+ * Returns the number of items currently running the given operation
+ * (or any operation sharing its concurrency pool).
  *
- * @param state Upload state.
+ * @param state     Upload state.
+ * @param operation Operation type to check.
  *
- * @return Number of items currently uploading.
+ * @return Number of active items in the operation's concurrency pool.
  */
-export function getActiveUploadCount( state: State ): number {
-	return state.queue.filter(
-		( item ) => item.currentOperation === OperationType.Upload
-	).length;
-}
-
-/**
- * Returns items that are waiting for upload (next operation is Upload but not yet started).
- *
- * @param state Upload state.
- *
- * @return Items pending upload.
- */
-export function getPendingUploads( state: State ): QueueItem[] {
-	return state.queue.filter( ( item ) => {
-		const nextOperation = Array.isArray( item.operations?.[ 0 ] )
-			? item.operations[ 0 ][ 0 ]
-			: item.operations?.[ 0 ];
-		return (
-			nextOperation === OperationType.Upload &&
-			item.currentOperation !== OperationType.Upload
-		);
-	} );
-}
-
-/**
- * Returns the number of items currently performing image processing operations.
- *
- * This counts items whose current operation is ResizeCrop or Rotate,
- * used to enforce the image processing concurrency limit.
- *
- * @param state Upload state.
- *
- * @return Number of items currently processing images.
- */
-export function getActiveImageProcessingCount( state: State ): number {
+export function getActiveCountForOperation(
+	state: State,
+	operation: OperationType
+): number {
+	const operations = OPERATION_CONCURRENCY_LIMITS[ operation ]
+		?.operations ?? [ operation ];
 	return state.queue.filter(
 		( item ) =>
-			item.currentOperation === OperationType.ResizeCrop ||
-			item.currentOperation === OperationType.Rotate
+			item.currentOperation !== undefined &&
+			operations.includes( item.currentOperation )
 	).length;
 }
 
 /**
- * Returns the number of items currently performing video processing operations.
+ * Returns items waiting for the given operation (or any operation sharing
+ * its concurrency pool) to start.
  *
- * This counts items whose current operation is TranscodeGif,
- * used to enforce the video processing concurrency limit (1 at a time).
+ * @param state     Upload state.
+ * @param operation Operation type to check.
  *
- * @param state Upload state.
- *
- * @return Number of items currently processing video.
+ * @return Items pending for the operation's concurrency pool.
  */
-export function getActiveVideoProcessingCount( state: State ): number {
-	return state.queue.filter(
-		( item ) => item.currentOperation === OperationType.TranscodeGif
-	).length;
-}
-
-/**
- * Returns items waiting for image processing (next operation is ResizeCrop
- * or Rotate but not yet started).
- *
- * @param state Upload state.
- *
- * @return Items pending image processing.
- */
-export function getPendingImageProcessing( state: State ): QueueItem[] {
+export function getPendingItemsForOperation(
+	state: State,
+	operation: OperationType
+): QueueItem[] {
+	const operations = OPERATION_CONCURRENCY_LIMITS[ operation ]
+		?.operations ?? [ operation ];
 	return state.queue.filter( ( item ) => {
 		const nextOperation = Array.isArray( item.operations?.[ 0 ] )
 			? item.operations[ 0 ][ 0 ]
 			: item.operations?.[ 0 ];
 		return (
-			( nextOperation === OperationType.ResizeCrop ||
-				nextOperation === OperationType.Rotate ) &&
-			item.currentOperation !== OperationType.ResizeCrop &&
-			item.currentOperation !== OperationType.Rotate
+			nextOperation !== undefined &&
+			operations.includes( nextOperation ) &&
+			( item.currentOperation === undefined ||
+				! operations.includes( item.currentOperation ) )
 		);
 	} );
 }
 
 /**
- * Returns items waiting for video processing (next operation is TranscodeGif
- * but not yet started).
+ * Checks whether a new instance of the given operation can start under its
+ * configured concurrency limit.
  *
- * @param state Upload state.
+ * Operations without a configured limit in `OPERATION_CONCURRENCY_LIMITS`
+ * are unconstrained and always return `true`.
  *
- * @return Items pending video processing.
+ * @param state     Upload state.
+ * @param operation Operation type to check.
+ *
+ * @return Whether the operation can start immediately.
  */
-export function getPendingVideoProcessing( state: State ): QueueItem[] {
-	return state.queue.filter( ( item ) => {
-		const nextOperation = Array.isArray( item.operations?.[ 0 ] )
-			? item.operations[ 0 ][ 0 ]
-			: item.operations?.[ 0 ];
-		return (
-			nextOperation === OperationType.TranscodeGif &&
-			item.currentOperation !== OperationType.TranscodeGif
-		);
-	} );
+export function canStartOperation(
+	state: State,
+	operation: OperationType
+): boolean {
+	const config = OPERATION_CONCURRENCY_LIMITS[ operation ];
+	if ( ! config ) {
+		return true;
+	}
+	const maxConcurrency =
+		typeof config.maxConcurrency === 'function'
+			? config.maxConcurrency( state )
+			: config.maxConcurrency;
+	return getActiveCountForOperation( state, operation ) < maxConcurrency;
 }
 
 /**

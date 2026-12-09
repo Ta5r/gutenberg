@@ -23,7 +23,11 @@ import {
 	exceedsClientProcessingMemory,
 } from '../feature-detection';
 import { getImageDimensions } from '../get-image-dimensions';
-import { CLIENT_SIDE_SUPPORTED_MIME_TYPES, HEIC_MIME_TYPES } from './constants';
+import {
+	CLIENT_SIDE_SUPPORTED_MIME_TYPES,
+	HEIC_MIME_TYPES,
+	OPERATION_CONCURRENCY_LIMITS,
+} from './constants';
 import { StubFile } from '../stub-file';
 import { ErrorCode, UploadError, isStorageLimitError } from '../upload-error';
 import { getIncompleteUploadMessage } from '../error-messages';
@@ -336,44 +340,12 @@ export function processItem( id: QueueItemId ) {
 			: undefined;
 
 		/*
-		 * If the next operation is an upload, check concurrency limit.
-		 * If at capacity, the item remains queued and will be processed
-		 * when another upload completes.
+		 * If the next operation has a concurrency limit and is at capacity,
+		 * the item remains queued and will be processed when an active
+		 * operation in the same pool completes.
 		 */
-		if ( operation === OperationType.Upload ) {
-			const settings = select.getSettings();
-			const activeCount = select.getActiveUploadCount();
-			if ( activeCount >= settings.maxConcurrentUploads ) {
-				return;
-			}
-		}
-
-		/*
-		 * If the next operation is image processing (resize/crop/rotate),
-		 * check the image processing concurrency limit.
-		 * If at capacity, the item remains queued and will be processed
-		 * when another image processing operation completes.
-		 */
-		if (
-			operation === OperationType.ResizeCrop ||
-			operation === OperationType.Rotate
-		) {
-			const settings = select.getSettings();
-			const activeCount = select.getActiveImageProcessingCount();
-			if ( activeCount >= settings.maxConcurrentImageProcessing ) {
-				return;
-			}
-		}
-
-		/*
-		 * GIF-to-video conversion is memory-intensive (WebCodecs encode).
-		 * Limit to 1 concurrent transcoding operation.
-		 */
-		if ( operation === OperationType.TranscodeGif ) {
-			const activeCount = select.getActiveVideoProcessingCount();
-			if ( activeCount >= 1 ) {
-				return;
-			}
+		if ( operation && ! select.canStartOperation( operation ) ) {
+			return;
 		}
 
 		if ( attachment ) {
@@ -635,37 +607,16 @@ export function finishOperation(
 		dispatch.processItem( id );
 
 		/*
-		 * If an upload just finished, there may be items waiting in the queue
-		 * due to concurrency limits. Trigger processing for them.
-		 */
-		if ( previousOperation === OperationType.Upload ) {
-			const pendingUploads = select.getPendingUploads();
-			for ( const pendingItem of pendingUploads ) {
-				dispatch.processItem( pendingItem.id );
-			}
-		}
-
-		/*
-		 * If an image processing operation just finished, there may be items
-		 * waiting in the queue due to the image processing concurrency limit.
-		 * Trigger processing for them.
+		 * If the finished operation had a concurrency limit, there may be items
+		 * waiting in the queue for a slot in the same pool. Trigger processing
+		 * for them.
 		 */
 		if (
-			previousOperation === OperationType.ResizeCrop ||
-			previousOperation === OperationType.Rotate
+			previousOperation &&
+			OPERATION_CONCURRENCY_LIMITS[ previousOperation ]
 		) {
-			const pendingItems = select.getPendingImageProcessing();
-			for ( const pendingItem of pendingItems ) {
-				dispatch.processItem( pendingItem.id );
-			}
-		}
-
-		/*
-		 * If a video processing operation just finished, there may be items
-		 * waiting due to the video processing concurrency limit.
-		 */
-		if ( previousOperation === OperationType.TranscodeGif ) {
-			const pendingItems = select.getPendingVideoProcessing();
+			const pendingItems =
+				select.getPendingItemsForOperation( previousOperation );
 			for ( const pendingItem of pendingItems ) {
 				dispatch.processItem( pendingItem.id );
 			}
@@ -679,7 +630,9 @@ export function finishOperation(
 			previousOperation === OperationType.Rotate ||
 			previousOperation === OperationType.TranscodeImage
 		) {
-			maybeRecycleVipsWorker( select.getActiveImageProcessingCount() );
+			maybeRecycleVipsWorker(
+				select.getActiveCountForOperation( OperationType.ResizeCrop )
+			);
 		}
 	};
 }

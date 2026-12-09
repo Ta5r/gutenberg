@@ -7,16 +7,13 @@ import {
 	isUploadingByUrl,
 } from '../selectors';
 import {
-	getActiveUploadCount,
+	canStartOperation,
+	getActiveCountForOperation,
 	getFailureCount,
 	getWarnings,
-	getActiveImageProcessingCount,
-	getActiveVideoProcessingCount,
 	getFailedItems,
 	getItemProgress,
-	getPendingUploads,
-	getPendingImageProcessing,
-	getPendingVideoProcessing,
+	getPendingItemsForOperation,
 	hasPendingItemsByParentId,
 } from '../private-selectors';
 import {
@@ -177,7 +174,7 @@ describe( 'selectors', () => {
 		} );
 	} );
 
-	describe( 'getActiveUploadCount', () => {
+	describe( 'getActiveCountForOperation', () => {
 		it( 'should return the count of items currently uploading', () => {
 			const state: State = {
 				queue: [
@@ -208,12 +205,12 @@ describe( 'selectors', () => {
 				},
 			};
 
-			expect( getActiveUploadCount( state ) ).toBe( 2 );
+			expect(
+				getActiveCountForOperation( state, OperationType.Upload )
+			).toBe( 2 );
 		} );
-	} );
 
-	describe( 'getActiveImageProcessingCount', () => {
-		it( 'should return the count of items currently doing image processing', () => {
+		it( 'should count items across shared image processing operations (ResizeCrop and Rotate)', () => {
 			const state: State = {
 				queue: [
 					{
@@ -248,7 +245,12 @@ describe( 'selectors', () => {
 				},
 			};
 
-			expect( getActiveImageProcessingCount( state ) ).toBe( 2 );
+			expect(
+				getActiveCountForOperation( state, OperationType.ResizeCrop )
+			).toBe( 2 );
+			expect(
+				getActiveCountForOperation( state, OperationType.Rotate )
+			).toBe( 2 );
 		} );
 
 		it( 'should return 0 when no image processing is active', () => {
@@ -271,11 +273,26 @@ describe( 'selectors', () => {
 				},
 			};
 
-			expect( getActiveImageProcessingCount( state ) ).toBe( 0 );
+			expect(
+				getActiveCountForOperation( state, OperationType.ResizeCrop )
+			).toBe( 0 );
+		} );
+
+		it( 'should count items transcoding a GIF for TranscodeGif', () => {
+			const state = {
+				queue: [
+					{ currentOperation: OperationType.TranscodeGif },
+					{ currentOperation: OperationType.Upload },
+					{ currentOperation: OperationType.TranscodeGif },
+				],
+			} as never;
+			expect(
+				getActiveCountForOperation( state, OperationType.TranscodeGif )
+			).toBe( 2 );
 		} );
 	} );
 
-	describe( 'getPendingUploads', () => {
+	describe( 'getPendingItemsForOperation', () => {
 		it( 'should return items waiting for upload', () => {
 			const state: State = {
 				queue: [
@@ -303,14 +320,15 @@ describe( 'selectors', () => {
 				},
 			};
 
-			const pending = getPendingUploads( state );
+			const pending = getPendingItemsForOperation(
+				state,
+				OperationType.Upload
+			);
 			expect( pending ).toHaveLength( 1 );
 			expect( pending[ 0 ].id ).toBe( '1' );
 		} );
-	} );
 
-	describe( 'getPendingImageProcessing', () => {
-		it( 'should return items waiting for image processing', () => {
+		it( 'should return items waiting for image processing (ResizeCrop or Rotate)', () => {
 			const state: State = {
 				queue: [
 					{
@@ -351,28 +369,8 @@ describe( 'selectors', () => {
 						operations: [ OperationType.Upload ],
 						currentOperation: undefined,
 					},
-				] as QueueItem[],
-				queueStatus: 'active',
-				failureCount: 0,
-				warnings: [],
-				blobUrls: {},
-				settings: {
-					mediaUpload: vi.fn(),
-					maxConcurrentUploads: 5,
-					maxConcurrentImageProcessing: 2,
-				},
-			};
-
-			const pending = getPendingImageProcessing( state );
-			expect( pending ).toHaveLength( 1 );
-			expect( pending[ 0 ].id ).toBe( '1' );
-		} );
-
-		it( 'should include items pending Rotate operations', () => {
-			const state: State = {
-				queue: [
 					{
-						id: '1',
+						id: '4',
 						status: ItemStatus.Processing,
 						operations: [
 							[ OperationType.Rotate, { orientation: 6 } ],
@@ -391,9 +389,144 @@ describe( 'selectors', () => {
 				},
 			};
 
-			const pending = getPendingImageProcessing( state );
-			expect( pending ).toHaveLength( 1 );
-			expect( pending[ 0 ].id ).toBe( '1' );
+			const pendingFromResize = getPendingItemsForOperation(
+				state,
+				OperationType.ResizeCrop
+			);
+			expect( pendingFromResize ).toHaveLength( 2 );
+			expect( pendingFromResize.map( ( item ) => item.id ) ).toEqual( [
+				'1',
+				'4',
+			] );
+
+			const pendingFromRotate = getPendingItemsForOperation(
+				state,
+				OperationType.Rotate
+			);
+			expect( pendingFromRotate ).toHaveLength( 2 );
+		} );
+
+		it( 'should return items whose next op is TranscodeGif', () => {
+			const state = {
+				queue: [
+					{
+						operations: [ OperationType.TranscodeGif ],
+						currentOperation: undefined,
+					},
+					{
+						operations: [ OperationType.Upload ],
+						currentOperation: undefined,
+					},
+				],
+			} as never;
+			expect(
+				getPendingItemsForOperation( state, OperationType.TranscodeGif )
+			).toHaveLength( 1 );
+		} );
+	} );
+
+	describe( 'canStartOperation', () => {
+		it( 'should respect state settings for Upload concurrency', () => {
+			const state: State = {
+				queue: [
+					{
+						id: '1',
+						status: ItemStatus.Processing,
+						currentOperation: OperationType.Upload,
+					},
+					{
+						id: '2',
+						status: ItemStatus.Processing,
+						currentOperation: OperationType.Upload,
+					},
+				] as QueueItem[],
+				queueStatus: 'active',
+				failureCount: 0,
+				warnings: [],
+				blobUrls: {},
+				settings: {
+					mediaUpload: vi.fn(),
+					maxConcurrentUploads: 2,
+					maxConcurrentImageProcessing: 2,
+				},
+			};
+
+			expect( canStartOperation( state, OperationType.Upload ) ).toBe(
+				false
+			);
+
+			const higherLimitState: State = {
+				...state,
+				settings: {
+					...state.settings,
+					maxConcurrentUploads: 3,
+				},
+			};
+			expect(
+				canStartOperation( higherLimitState, OperationType.Upload )
+			).toBe( true );
+		} );
+
+		it( 'should enforce shared concurrency limit across ResizeCrop and Rotate', () => {
+			const state: State = {
+				queue: [
+					{
+						id: '1',
+						status: ItemStatus.Processing,
+						currentOperation: OperationType.ResizeCrop,
+					},
+					{
+						id: '2',
+						status: ItemStatus.Processing,
+						currentOperation: OperationType.Rotate,
+					},
+				] as QueueItem[],
+				queueStatus: 'active',
+				failureCount: 0,
+				warnings: [],
+				blobUrls: {},
+				settings: {
+					mediaUpload: vi.fn(),
+					maxConcurrentUploads: 5,
+					maxConcurrentImageProcessing: 2,
+				},
+			};
+
+			expect( canStartOperation( state, OperationType.ResizeCrop ) ).toBe(
+				false
+			);
+			expect( canStartOperation( state, OperationType.Rotate ) ).toBe(
+				false
+			);
+		} );
+
+		it( 'should enforce static concurrency limit of 1 for TranscodeGif', () => {
+			const emptyState = {
+				queue: [],
+			} as never;
+			expect(
+				canStartOperation( emptyState, OperationType.TranscodeGif )
+			).toBe( true );
+
+			const activeState = {
+				queue: [ { currentOperation: OperationType.TranscodeGif } ],
+			} as never;
+			expect(
+				canStartOperation( activeState, OperationType.TranscodeGif )
+			).toBe( false );
+		} );
+
+		it( 'should always return true for operations without a concurrency limit', () => {
+			const state = {
+				queue: [
+					{ currentOperation: OperationType.Prepare },
+					{ currentOperation: OperationType.Prepare },
+					{ currentOperation: OperationType.Prepare },
+				],
+			} as never;
+			expect( canStartOperation( state, OperationType.Prepare ) ).toBe(
+				true
+			);
 		} );
 	} );
 
@@ -477,35 +610,6 @@ describe( 'selectors', () => {
 			expect( privateSelectors ).not.toHaveProperty(
 				'getPausedUploadForPost'
 			);
-		} );
-	} );
-
-	describe( 'video processing selectors', () => {
-		it( 'getActiveVideoProcessingCount counts items transcoding a GIF', () => {
-			const state = {
-				queue: [
-					{ currentOperation: OperationType.TranscodeGif },
-					{ currentOperation: OperationType.Upload },
-					{ currentOperation: OperationType.TranscodeGif },
-				],
-			} as never;
-			expect( getActiveVideoProcessingCount( state ) ).toBe( 2 );
-		} );
-
-		it( 'getPendingVideoProcessing returns items whose next op is TranscodeGif', () => {
-			const state = {
-				queue: [
-					{
-						operations: [ OperationType.TranscodeGif ],
-						currentOperation: undefined,
-					},
-					{
-						operations: [ OperationType.Upload ],
-						currentOperation: undefined,
-					},
-				],
-			} as never;
-			expect( getPendingVideoProcessing( state ) ).toHaveLength( 1 );
 		} );
 	} );
 
