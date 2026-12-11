@@ -7,6 +7,7 @@ import {
 	useContext,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from '@wordpress/element';
 import type {
@@ -71,6 +72,90 @@ const DEFAULT_RESOLVE_WIDGET_MODULE: ResolveWidgetModule = ( moduleId ) =>
 const AUTO_SAVE_DELAY_MS = 5000;
 
 /**
+ * Identifies a subset of attributes on a single widget instance so commits
+ * and reverts can stay isolated from unrelated staged edits.
+ */
+export interface ScopedAttributeKeys {
+	uuid: string;
+	attributes: string[];
+}
+
+/**
+ * Copies only the specified `(uuid, attributeKey)` entries from `source`
+ * onto `target`, leaving every other widget and attribute untouched.
+ *
+ * @param target Base layout receiving the scoped attribute values.
+ * @param source Layout providing the scoped attribute values.
+ * @param scopes Map of widget UUID to the attribute keys to copy.
+ */
+function applyScopedAttributes(
+	target: DashboardWidget[],
+	source: DashboardWidget[],
+	scopes: Map< string, Set< string > >
+): DashboardWidget[] {
+	if ( scopes.size === 0 ) {
+		return target;
+	}
+
+	return target.map( ( widget ) => {
+		const keys = scopes.get( widget.uuid );
+		if ( ! keys || keys.size === 0 ) {
+			return widget;
+		}
+		const sourceWidget = source.find(
+			( candidate ) => candidate.uuid === widget.uuid
+		);
+		if ( ! sourceWidget ) {
+			return widget;
+		}
+
+		const nextAttributes: Record< string, unknown > = {
+			...( widget.attributes as Record< string, unknown > | undefined ),
+		};
+		const sourceAttributes = ( sourceWidget.attributes ?? {} ) as Record<
+			string,
+			unknown
+		>;
+
+		for ( const key of keys ) {
+			if ( key in sourceAttributes ) {
+				nextAttributes[ key ] = sourceAttributes[ key ];
+			} else {
+				delete nextAttributes[ key ];
+			}
+		}
+
+		return {
+			...widget,
+			attributes: nextAttributes,
+		};
+	} );
+}
+
+/**
+ * Adds a `(uuid, attributes)` scope into a mutable accumulator map.
+ *
+ * @param target Map of widget UUID to attribute key sets.
+ * @param scope  Scope to merge in.
+ */
+function addScopeToMap(
+	target: Map< string, Set< string > >,
+	scope: ScopedAttributeKeys
+): void {
+	if ( scope.attributes.length === 0 ) {
+		return;
+	}
+	let keys = target.get( scope.uuid );
+	if ( ! keys ) {
+		keys = new Set();
+		target.set( scope.uuid, keys );
+	}
+	for ( const key of scope.attributes ) {
+		keys.add( key );
+	}
+}
+
+/**
  * Rich state distributed to every compound component inside `WidgetDashboard`.
  * Internal — compounds reach the full state via `useDashboardInternalContext()`.
  *
@@ -82,6 +167,7 @@ interface InternalDashboardContextValue {
 	widgetTypes: WidgetType[];
 	isResolvingWidgetTypes: boolean;
 	layout: DashboardWidget[];
+	committedLayout: DashboardWidget[];
 	onLayoutChange: ( layout: DashboardWidget[] ) => void;
 	onLayoutReset?: () => void;
 	gridSettings: WidgetGridSettings;
@@ -99,11 +185,25 @@ interface InternalDashboardContextValue {
 	cancel: () => void;
 
 	/**
+	 * Publishes only the given widget's specified attribute keys from staging
+	 * onto the committed layout, leaving other staged edits (e.g. an open
+	 * settings drawer or pending inline auto-save) untouched.
+	 */
+	commitScopedAttributes: ( scope: ScopedAttributeKeys ) => void;
+
+	/**
+	 * Reverts only the given widget's specified attribute keys in staging
+	 * back to their committed values, leaving other staged edits untouched.
+	 */
+	revertScopedAttributes: ( scope: ScopedAttributeKeys ) => void;
+
+	/**
 	 * Debounced auto-save for inline widget-instance edits. Controls call it
 	 * after staging a change; a single global timer publishes once the edits
-	 * settle. The settings drawer does not use it (it commits on Save).
+	 * settle. Pass `scope` so only the edited inline attributes are published
+	 * and unrelated drawer drafts remain uncommitted.
 	 */
-	scheduleAutoSave: () => void;
+	scheduleAutoSave: ( scope?: ScopedAttributeKeys ) => void;
 
 	/**
 	 * Publishes any pending auto-save immediately. Called when leaving the
@@ -249,10 +349,28 @@ export function WidgetDashboardProvider( {
 		[ canPerform, widgetTypes ]
 	);
 
+	// Tracks our own scoped publishes so when the parent echoes the new
+	// committed layout back, we keep unrelated staged edits (such as an
+	// open settings drawer draft or pending inline edits) intact.
+	const lastScopedPublishRef = useRef< DashboardWidget[] | null >( null );
+	const pendingAutoSaveKeysRef = useRef< Map< string, Set< string > > >(
+		new Map()
+	);
+	const pendingUnscopedAutoSaveRef = useRef( false );
+
 	// External change in `layout` (consumer-side reset, cross-tab sync,
 	// websocket push, etc.) drops any in-flight staging edits without
 	// surfacing a warning. See the provider JSDoc for the trade-off.
 	useEffect( () => {
+		const expected = lastScopedPublishRef.current;
+		if ( expected ) {
+			lastScopedPublishRef.current = null;
+			if (
+				fastDeepEqual( canonicalizeLayout( committedLayout ), expected )
+			) {
+				return;
+			}
+		}
 		setStagingLayout( committedLayout );
 	}, [ committedLayout ] );
 
@@ -285,20 +403,85 @@ export function WidgetDashboardProvider( {
 		[ hasLayoutChanges, onLayoutChange, stagingLayout, onEditChange ]
 	);
 
+	const publishScopedMap = useCallback(
+		( scopes: Map< string, Set< string > > ) => {
+			if ( scopes.size === 0 ) {
+				return;
+			}
+			const canonicalCommitted = canonicalizeLayout( committedLayout );
+			const canonicalNext = canonicalizeLayout(
+				applyScopedAttributes( committedLayout, stagingLayout, scopes )
+			);
+			if ( ! fastDeepEqual( canonicalCommitted, canonicalNext ) ) {
+				lastScopedPublishRef.current = canonicalNext;
+				onLayoutChange( canonicalNext );
+			}
+		},
+		[ committedLayout, stagingLayout, onLayoutChange ]
+	);
+
+	const commitScopedAttributes = useCallback(
+		( scope: ScopedAttributeKeys ) => {
+			const scopes = new Map< string, Set< string > >();
+			addScopeToMap( scopes, scope );
+			publishScopedMap( scopes );
+		},
+		[ publishScopedMap ]
+	);
+
+	const revertScopedAttributes = useCallback(
+		( scope: ScopedAttributeKeys ) => {
+			const scopes = new Map< string, Set< string > >();
+			addScopeToMap( scopes, scope );
+			if ( scopes.size === 0 ) {
+				return;
+			}
+			setStagingLayout( ( previous ) =>
+				applyScopedAttributes( previous, committedLayout, scopes )
+			);
+		},
+		[ committedLayout ]
+	);
+
 	// Auto-save for inline edits.
 	// A single debounced timer publishes through `useEvent`, so it always
-	// reads the latest `commit` (and so the current staging) without
-	// resetting on staging re-renders.
-	const publishAutoSave = useEvent( () => commit( { exitEditMode: false } ) );
+	// reads the latest `commit` / `publishScopedMap` (and so the current
+	// staging) without resetting on staging re-renders.
+	const publishAutoSave = useEvent( () => {
+		const hadUnscoped = pendingUnscopedAutoSaveRef.current;
+		const scopedKeys = pendingAutoSaveKeysRef.current;
+		pendingUnscopedAutoSaveRef.current = false;
+		pendingAutoSaveKeysRef.current = new Map();
 
-	const scheduleAutoSave = useMemo(
+		if ( hadUnscoped ) {
+			commit( { exitEditMode: false } );
+			return;
+		}
+		if ( scopedKeys.size > 0 ) {
+			publishScopedMap( scopedKeys );
+		}
+	} );
+
+	const debouncedAutoSave = useMemo(
 		() => debounce( publishAutoSave, AUTO_SAVE_DELAY_MS ),
 		[ publishAutoSave ]
 	);
 
+	const scheduleAutoSave = useCallback(
+		( scope?: ScopedAttributeKeys ) => {
+			if ( scope ) {
+				addScopeToMap( pendingAutoSaveKeysRef.current, scope );
+			} else {
+				pendingUnscopedAutoSaveRef.current = true;
+			}
+			debouncedAutoSave();
+		},
+		[ debouncedAutoSave ]
+	);
+
 	const flushAutoSave = useCallback(
-		() => scheduleAutoSave.flush(),
-		[ scheduleAutoSave ]
+		() => debouncedAutoSave.flush(),
+		[ debouncedAutoSave ]
 	);
 
 	// Entering customize flushes any pending inline save first, so it does not
@@ -308,12 +491,12 @@ export function WidgetDashboardProvider( {
 			return;
 		}
 
-		scheduleAutoSave.flush();
-	}, [ editMode, scheduleAutoSave ] );
+		debouncedAutoSave.flush();
+	}, [ editMode, debouncedAutoSave ] );
 
 	// Flush, not cancel, on unmount: an edit still inside the debounce window
 	// must persist when the user navigates away from the dashboard.
-	useEffect( () => () => scheduleAutoSave.flush(), [ scheduleAutoSave ] );
+	useEffect( () => () => debouncedAutoSave.flush(), [ debouncedAutoSave ] );
 
 	const cancel = useCallback( () => {
 		setStagingLayout( committedLayout );
@@ -339,11 +522,14 @@ export function WidgetDashboardProvider( {
 			widgetTypes,
 			isResolvingWidgetTypes,
 			layout: stagingLayout,
+			committedLayout,
 			onLayoutChange: stageLayout,
 			onLayoutReset,
 			gridSettings,
 			commit,
 			cancel,
+			commitScopedAttributes,
+			revertScopedAttributes,
 			scheduleAutoSave,
 			flushAutoSave,
 			hasUncommittedChanges,
@@ -358,11 +544,14 @@ export function WidgetDashboardProvider( {
 			widgetTypes,
 			isResolvingWidgetTypes,
 			stagingLayout,
+			committedLayout,
 			stageLayout,
 			onLayoutReset,
 			gridSettings,
 			commit,
 			cancel,
+			commitScopedAttributes,
+			revertScopedAttributes,
 			scheduleAutoSave,
 			flushAutoSave,
 			hasUncommittedChanges,

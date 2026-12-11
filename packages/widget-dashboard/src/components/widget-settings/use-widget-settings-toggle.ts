@@ -33,7 +33,7 @@ export function useWidgetSettingsToggle(
 ): WidgetSettingsToggle {
 	const { settingsWidgetUuid, setSettingsWidgetUuid } =
 		useDashboardUIContext();
-	const { cancel, flushAutoSave } = useDashboardInternalContext();
+	const { flushAutoSave } = useDashboardInternalContext();
 
 	const isOpen = settingsWidgetUuid === widget.uuid;
 
@@ -46,15 +46,15 @@ export function useWidgetSettingsToggle(
 	}, [ flushAutoSave, setSettingsWidgetUuid, widget.uuid ] );
 
 	const toggle = useCallback( () => {
-		// Re-clicking the open instance's control closes the settings surface,
-		// discarding staged edits like any other non-Save exit.
+		// Re-clicking the open instance's control closes the settings surface;
+		// `WidgetSettings` discards its own scoped draft edits without
+		// resetting unrelated pending inline edits.
 		if ( isOpen ) {
-			cancel();
 			setSettingsWidgetUuid( null );
 			return;
 		}
 		open();
-	}, [ isOpen, cancel, setSettingsWidgetUuid, open ] );
+	}, [ isOpen, setSettingsWidgetUuid, open ] );
 
 	return { isOpen, open, toggle };
 }

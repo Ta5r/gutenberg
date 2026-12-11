@@ -118,7 +118,10 @@ export function WidgetAttributes( {
 				)
 			);
 
-			scheduleAutoSave();
+			scheduleAutoSave( {
+				uuid: widget.uuid,
+				attributes: Object.keys( edits ),
+			} );
 		},
 		[ layout, onLayoutChange, widget.uuid, scheduleAutoSave ]
 	);

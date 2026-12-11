@@ -1,6 +1,13 @@
+import fastDeepEqual from 'fast-deep-equal/es6/index.js';
 import { DataForm } from '@wordpress/dataviews';
 import type { Field, Form } from '@wordpress/dataviews';
-import { useCallback, useEffect, useMemo, useState } from '@wordpress/element';
+import {
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 // Dashboard is still experimental.
 import {
@@ -30,15 +37,21 @@ import type { WidgetAttributeValues } from '../../types';
 export function WidgetSettings(): React.ReactNode {
 	const {
 		layout,
+		committedLayout,
 		onLayoutChange,
 		widgetTypes,
-		commit,
-		cancel: cancelStaging,
-		hasUncommittedChanges,
+		commitScopedAttributes,
+		revertScopedAttributes,
 		canPerform,
 	} = useDashboardInternalContext();
 	const { settingsWidgetUuid, setSettingsWidgetUuid } =
 		useDashboardUIContext();
+
+	// Track which attribute keys were edited inside the drawer so Save and
+	// Cancel only touch the drawer's own draft and never commit or discard
+	// concurrent inline auto-save edits.
+	const draftKeysRef = useRef< Map< string, Set< string > > >( new Map() );
+	const [ draftVersion, setDraftVersion ] = useState( 0 );
 
 	// A trigger composed by the host can ask for any instance; the surface
 	// itself checks the policy, so a denied `edit` never opens it.
@@ -96,6 +109,18 @@ export function WidgetSettings(): React.ReactNode {
 			if ( ! widget ) {
 				return;
 			}
+			const editKeys = Object.keys( edits );
+			if ( editKeys.length > 0 ) {
+				let keys = draftKeysRef.current.get( widget.uuid );
+				if ( ! keys ) {
+					keys = new Set();
+					draftKeysRef.current.set( widget.uuid, keys );
+				}
+				for ( const key of editKeys ) {
+					keys.add( key );
+				}
+				setDraftVersion( ( v ) => v + 1 );
+			}
 			onLayoutChange(
 				layout.map( ( instance ) =>
 					instance.uuid === widget.uuid
@@ -113,36 +138,104 @@ export function WidgetSettings(): React.ReactNode {
 		[ layout, onLayoutChange, widget ]
 	);
 
+	const hasDrawerChanges = useMemo( () => {
+		// Re-evaluate whenever the drawer records new edited keys.
+		void draftVersion;
+		if ( ! widget ) {
+			return false;
+		}
+		const keys = draftKeysRef.current.get( widget.uuid );
+		if ( ! keys || keys.size === 0 ) {
+			return false;
+		}
+		const committedWidget = committedLayout.find(
+			( instance ) => instance.uuid === widget.uuid
+		);
+		const committedAttrs = ( committedWidget?.attributes ?? {} ) as Record<
+			string,
+			unknown
+		>;
+		const stagedAttrs = ( widget.attributes ?? {} ) as Record<
+			string,
+			unknown
+		>;
+		for ( const key of keys ) {
+			if (
+				! fastDeepEqual( committedAttrs[ key ], stagedAttrs[ key ] )
+			) {
+				return true;
+			}
+		}
+		return false;
+	}, [ draftVersion, widget, committedLayout ] );
+
+	const clearAndRevertDraft = useCallback(
+		( uuid?: string | null ) => {
+			const targetUuid = uuid ?? activeUuid;
+			if ( ! targetUuid ) {
+				return;
+			}
+			const keys = draftKeysRef.current.get( targetUuid );
+			if ( keys && keys.size > 0 ) {
+				const attributes = Array.from( keys );
+				draftKeysRef.current.delete( targetUuid );
+				setDraftVersion( ( v ) => v + 1 );
+				revertScopedAttributes( { uuid: targetUuid, attributes } );
+			}
+		},
+		[ activeUuid, revertScopedAttributes ]
+	);
+
 	const close = useCallback(
 		() => setSettingsWidgetUuid( null ),
 		[ setSettingsWidgetUuid ]
 	);
 
 	const handleSave = useCallback( () => {
-		commit();
+		if ( widget ) {
+			const keys = draftKeysRef.current.get( widget.uuid );
+			if ( keys && keys.size > 0 ) {
+				const attributes = Array.from( keys );
+				draftKeysRef.current.delete( widget.uuid );
+				setDraftVersion( ( v ) => v + 1 );
+				commitScopedAttributes( { uuid: widget.uuid, attributes } );
+			}
+		}
 		close();
-	}, [ commit, close ] );
+	}, [ widget, commitScopedAttributes, close ] );
 
 	const handleOpenChange = useCallback(
 		( nextOpen: boolean ) => {
-			// Any path out of the drawer other than Save discards the
-			// staged edits.
+			// Any path out of the drawer other than Save discards only the
+			// drawer's own staged edits.
 			if ( ! nextOpen ) {
-				cancelStaging();
+				clearAndRevertDraft();
 				close();
 			}
 		},
-		[ cancelStaging, close ]
+		[ clearAndRevertDraft, close ]
 	);
+
+	// When the drawer closes externally (e.g. toggle button re-click or
+	// switching to another widget), discard any unsaved draft for the
+	// previously open widget.
+	const prevSettingsUuidRef = useRef< string | null >( settingsWidgetUuid );
+	useEffect( () => {
+		const prevUuid = prevSettingsUuidRef.current;
+		prevSettingsUuidRef.current = settingsWidgetUuid;
+		if ( prevUuid && prevUuid !== settingsWidgetUuid ) {
+			clearAndRevertDraft( prevUuid );
+		}
+	}, [ settingsWidgetUuid, clearAndRevertDraft ] );
 
 	// A denied `edit` closes the surface by prop, outside `handleOpenChange`.
 	// Discard its staged edits the same way, so a later grant reopens clean.
 	useEffect( () => {
 		if ( requestedWidget && ! open ) {
-			cancelStaging();
+			clearAndRevertDraft( requestedWidget.uuid );
 			close();
 		}
-	}, [ requestedWidget, open, cancelStaging, close ] );
+	}, [ requestedWidget, open, clearAndRevertDraft, close ] );
 
 	const hasForm = !! widget && !! widgetType && fields.length > 0;
 
@@ -192,7 +285,7 @@ export function WidgetSettings(): React.ReactNode {
 						tone="brand"
 						size="compact"
 						onClick={ handleSave }
-						disabled={ ! hasUncommittedChanges }
+						disabled={ ! hasDrawerChanges }
 					>
 						{ __( 'Save' ) }
 					</Button>

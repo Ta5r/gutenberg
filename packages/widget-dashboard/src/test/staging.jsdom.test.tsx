@@ -2,6 +2,7 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEffect, useState } from '@wordpress/element';
 import type { WidgetType } from '@wordpress/widget-primitives';
+import type { ScopedAttributeKeys } from '../context/dashboard-context';
 import { useDashboardInternalContext } from '../context/dashboard-context';
 import { WidgetDashboard } from '../widget-dashboard';
 import type { DashboardWidget } from '../types';
@@ -17,12 +18,15 @@ const initialLayout: DashboardWidget[] = [
 
 interface ProbeApi {
 	layout: DashboardWidget[];
+	committedLayout: DashboardWidget[];
 	hasUncommittedChanges: boolean;
 	editMode: boolean;
 	mutate: ( next: DashboardWidget[] ) => void;
 	commit: ( options?: { exitEditMode?: boolean } ) => void;
 	cancel: () => void;
-	scheduleAutoSave: () => void;
+	commitScopedAttributes: ( scope: ScopedAttributeKeys ) => void;
+	revertScopedAttributes: ( scope: ScopedAttributeKeys ) => void;
+	scheduleAutoSave: ( scope?: ScopedAttributeKeys ) => void;
 	flushAutoSave: () => void;
 }
 
@@ -33,11 +37,14 @@ function Probe() {
 	useEffect( () => {
 		probeRef.current = {
 			layout: ctx.layout,
+			committedLayout: ctx.committedLayout,
 			hasUncommittedChanges: ctx.hasUncommittedChanges,
 			editMode: ctx.editMode,
 			mutate: ctx.onLayoutChange,
 			commit: ctx.commit,
 			cancel: ctx.cancel,
+			commitScopedAttributes: ctx.commitScopedAttributes,
+			revertScopedAttributes: ctx.revertScopedAttributes,
 			scheduleAutoSave: ctx.scheduleAutoSave,
 			flushAutoSave: ctx.flushAutoSave,
 		};
@@ -400,6 +407,265 @@ describe( 'WidgetDashboard staging layer', () => {
 			unmount();
 
 			expect( onLayoutChange ).not.toHaveBeenCalled();
+		} );
+
+		function ControlledHarness( {
+			layout: initial,
+			onLayoutChange,
+		}: {
+			layout: DashboardWidget[];
+			onLayoutChange: ( next: DashboardWidget[] ) => void;
+		} ) {
+			const [ layout, setLayout ] =
+				useState< DashboardWidget[] >( initial );
+			const [ editMode, setEditMode ] = useState( false );
+
+			return (
+				<WidgetDashboard
+					layout={ layout }
+					onLayoutChange={ ( next ) => {
+						setLayout( next );
+						onLayoutChange( next );
+					} }
+					widgetTypes={ widgetTypes }
+					editMode={ editMode }
+					onEditChange={ setEditMode }
+				>
+					<Probe />
+				</WidgetDashboard>
+			);
+		}
+
+		it( 'publishes only scoped inline attributes and preserves unsaved drawer drafts', () => {
+			const onLayoutChange = vi.fn();
+			const startLayout: DashboardWidget[] = [
+				{
+					uuid: 'a',
+					type: 'core/test',
+					attributes: { title: 'Original A', count: 1 },
+					placement: { width: 1, height: 1 },
+				},
+				{
+					uuid: 'b',
+					type: 'core/test',
+					attributes: { metric: 'views' },
+					placement: { width: 1, height: 1 },
+				},
+			];
+			render(
+				<ControlledHarness
+					layout={ startLayout }
+					onLayoutChange={ onLayoutChange }
+				/>
+			);
+
+			// Simulate an unsaved drawer edit on widget `a`.
+			act( () => {
+				readProbe().mutate(
+					readProbe().layout.map( ( w ) =>
+						w.uuid === 'a'
+							? {
+									...w,
+									attributes: {
+										...( w.attributes as object ),
+										title: 'Drawer draft',
+									},
+								}
+							: w
+					)
+				);
+			} );
+
+			// Simulate a scoped inline edit on widget `b`.
+			act( () => {
+				readProbe().mutate(
+					readProbe().layout.map( ( w ) =>
+						w.uuid === 'b'
+							? {
+									...w,
+									attributes: {
+										...( w.attributes as object ),
+										metric: 'orders',
+									},
+								}
+							: w
+					)
+				);
+				readProbe().scheduleAutoSave( {
+					uuid: 'b',
+					attributes: [ 'metric' ],
+				} );
+			} );
+
+			act( () => {
+				vi.runOnlyPendingTimers();
+			} );
+
+			// Only widget `b`'s inline edit should be committed.
+			expect( onLayoutChange ).toHaveBeenCalledTimes( 1 );
+			const committed = onLayoutChange.mock.calls[ 0 ][ 0 ];
+			expect(
+				committed.find( ( w: DashboardWidget ) => w.uuid === 'a' )
+					.attributes
+			).toEqual( { title: 'Original A', count: 1 } );
+			expect(
+				committed.find( ( w: DashboardWidget ) => w.uuid === 'b' )
+					.attributes
+			).toEqual( { metric: 'orders' } );
+
+			// The unsaved drawer draft stays in staging after parent echo.
+			expect(
+				readProbe().layout.find( ( w ) => w.uuid === 'a' )?.attributes
+			).toEqual( { title: 'Drawer draft', count: 1 } );
+		} );
+
+		it( 'reverts only scoped drawer attributes without discarding pending inline edits', () => {
+			const onLayoutChange = vi.fn();
+			const startLayout: DashboardWidget[] = [
+				{
+					uuid: 'a',
+					type: 'core/test',
+					attributes: { title: 'Original A' },
+					placement: { width: 1, height: 1 },
+				},
+				{
+					uuid: 'b',
+					type: 'core/test',
+					attributes: { metric: 'views' },
+					placement: { width: 1, height: 1 },
+				},
+			];
+			render(
+				<ControlledHarness
+					layout={ startLayout }
+					onLayoutChange={ onLayoutChange }
+				/>
+			);
+
+			act( () => {
+				readProbe().mutate( [
+					{
+						...startLayout[ 0 ],
+						attributes: { title: 'Drawer draft' },
+					},
+					{
+						...startLayout[ 1 ],
+						attributes: { metric: 'orders' },
+					},
+				] );
+				readProbe().scheduleAutoSave( {
+					uuid: 'b',
+					attributes: [ 'metric' ],
+				} );
+			} );
+
+			act( () => {
+				readProbe().revertScopedAttributes( {
+					uuid: 'a',
+					attributes: [ 'title' ],
+				} );
+			} );
+
+			expect(
+				readProbe().layout.find( ( w ) => w.uuid === 'a' )?.attributes
+			).toEqual( { title: 'Original A' } );
+			expect(
+				readProbe().layout.find( ( w ) => w.uuid === 'b' )?.attributes
+			).toEqual( { metric: 'orders' } );
+
+			act( () => {
+				vi.runOnlyPendingTimers();
+			} );
+
+			expect( onLayoutChange ).toHaveBeenCalledTimes( 1 );
+			const committed = onLayoutChange.mock.calls[ 0 ][ 0 ];
+			expect(
+				committed.find( ( w: DashboardWidget ) => w.uuid === 'a' )
+					.attributes
+			).toEqual( { title: 'Original A' } );
+			expect(
+				committed.find( ( w: DashboardWidget ) => w.uuid === 'b' )
+					.attributes
+			).toEqual( { metric: 'orders' } );
+		} );
+
+		it( 'commits only scoped drawer attributes without publishing pending inline edits', () => {
+			const onLayoutChange = vi.fn();
+			const startLayout: DashboardWidget[] = [
+				{
+					uuid: 'a',
+					type: 'core/test',
+					attributes: { title: 'Original A' },
+					placement: { width: 1, height: 1 },
+				},
+				{
+					uuid: 'b',
+					type: 'core/test',
+					attributes: { metric: 'views' },
+					placement: { width: 1, height: 1 },
+				},
+			];
+			render(
+				<ControlledHarness
+					layout={ startLayout }
+					onLayoutChange={ onLayoutChange }
+				/>
+			);
+
+			act( () => {
+				readProbe().mutate( [
+					{
+						...startLayout[ 0 ],
+						attributes: { title: 'Saved Drawer A' },
+					},
+					{
+						...startLayout[ 1 ],
+						attributes: { metric: 'orders' },
+					},
+				] );
+				readProbe().scheduleAutoSave( {
+					uuid: 'b',
+					attributes: [ 'metric' ],
+				} );
+			} );
+
+			act( () => {
+				readProbe().commitScopedAttributes( {
+					uuid: 'a',
+					attributes: [ 'title' ],
+				} );
+			} );
+
+			expect( onLayoutChange ).toHaveBeenCalledTimes( 1 );
+			const firstCommit = onLayoutChange.mock.calls[ 0 ][ 0 ];
+			expect(
+				firstCommit.find( ( w: DashboardWidget ) => w.uuid === 'a' )
+					.attributes
+			).toEqual( { title: 'Saved Drawer A' } );
+			expect(
+				firstCommit.find( ( w: DashboardWidget ) => w.uuid === 'b' )
+					.attributes
+			).toEqual( { metric: 'views' } );
+
+			// Pending inline edit stays in staging and persists when debounce fires.
+			expect(
+				readProbe().layout.find( ( w ) => w.uuid === 'b' )?.attributes
+			).toEqual( { metric: 'orders' } );
+
+			act( () => {
+				vi.runOnlyPendingTimers();
+			} );
+
+			expect( onLayoutChange ).toHaveBeenCalledTimes( 2 );
+			const secondCommit = onLayoutChange.mock.calls[ 1 ][ 0 ];
+			expect(
+				secondCommit.find( ( w: DashboardWidget ) => w.uuid === 'a' )
+					.attributes
+			).toEqual( { title: 'Saved Drawer A' } );
+			expect(
+				secondCommit.find( ( w: DashboardWidget ) => w.uuid === 'b' )
+					.attributes
+			).toEqual( { metric: 'orders' } );
 		} );
 	} );
 } );
