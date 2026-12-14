@@ -170,15 +170,19 @@ export default function DataviewsPatterns() {
 						item.type !== PATTERN_TYPES.theme
 					}
 					onClickItem={ ( item ) => {
+						const itemId = [
+							PATTERN_TYPES.user,
+							TEMPLATE_PART_POST_TYPE,
+						].includes( item.type )
+							? item.id
+							: item.name;
 						history.navigate(
-							`/${ item.type }/${
-								[
-									PATTERN_TYPES.user,
-									TEMPLATE_PART_POST_TYPE,
-								].includes( item.type )
-									? item.id
-									: item.name
-							}?canvas=edit`
+							addQueryArgs( `/${ item.type }/${ itemId }`, {
+								canvas: 'edit',
+								...( categoryIdFromURL
+									? { categoryId: categoryIdFromURL }
+									: {} ),
+							} )
 						);
 					} }
 					view={ view }

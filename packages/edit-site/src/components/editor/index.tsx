@@ -13,7 +13,6 @@ import { privateApis as routerPrivateApis } from '@wordpress/router';
 import { decodeEntities } from '@wordpress/html-entities';
 import { chevronLeft, chevronRight } from '@wordpress/icons';
 import { store as blockEditorStore } from '@wordpress/block-editor';
-import { addQueryArgs } from '@wordpress/url';
 import { store as preferencesStore } from '@wordpress/preferences';
 import WelcomeGuide from '../welcome-guide';
 import CanvasLoader from '../canvas-loader';
@@ -38,54 +37,12 @@ import SitePreview from './site-preview';
 import type {
 	ActionPerformedItem,
 	BackButtonFillProps,
-	EditorLocation,
 	EditSiteEditorProps,
 } from './types';
+import { getNavigationPath } from './utils';
 
 const { Editor, BackButton } = unlock( editorPrivateApis );
 const { useHistory, useLocation } = unlock( routerPrivateApis );
-
-function getListPathForPostType( postType: string ) {
-	switch ( postType ) {
-		case 'navigation':
-			return '/navigation';
-		case 'wp_block':
-			return '/pattern?postType=wp_block';
-		case 'wp_template_part':
-			return '/pattern?postType=wp_template_part';
-		case 'wp_template':
-			return '/template';
-		case 'page':
-			return '/page';
-		case 'post':
-			return '/';
-	}
-	throw 'Unknown post type';
-}
-
-function getNavigationPath(
-	location: EditorLocation,
-	postType: string,
-	showStylebook: boolean
-) {
-	const { path, name } = location;
-	if (
-		[
-			'pattern-item',
-			'template-part-item',
-			'page-item',
-			'template-item',
-		].includes( name )
-	) {
-		return getListPathForPostType( postType );
-	}
-	// Keep the style book open when leaving the editor on the styles route.
-	return addQueryArgs( path, {
-		canvas: undefined,
-		revision: undefined,
-		preview: name === 'styles' && showStylebook ? 'stylebook' : undefined,
-	} );
-}
 
 export default function EditSiteEditor( {
 	isHomeRoute = false,

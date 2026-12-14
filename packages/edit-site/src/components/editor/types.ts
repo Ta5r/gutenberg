@@ -22,6 +22,9 @@ export interface EditedEntity {
 export interface EditorLocation {
 	path: string;
 	name: string;
+	query?: {
+		categoryId?: string;
+	};
 }
 
 /**
