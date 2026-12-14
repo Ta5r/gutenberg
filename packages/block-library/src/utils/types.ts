@@ -348,5 +348,6 @@ export interface WaveformPlayerProps {
 	textColor?: string;
 	waveformStyle?: string;
 	onEnded?: () => void;
+	loop?: boolean;
 	showPlayButtonArtwork?: boolean;
 }

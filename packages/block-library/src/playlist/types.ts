@@ -4,6 +4,8 @@ import type { PlaylistTrackAttributes } from '../playlist-track/types';
 export type WaveformStyle =
 	'bars' | 'mirror' | 'line' | 'blocks' | 'dots' | 'seekbar';
 
+export type RepeatMode = 'none' | 'playlist' | 'track';
+
 export interface MediaTrackImage {
 	src?: string;
 	url?: string;
@@ -35,6 +37,7 @@ export interface MediaTrack {
 export interface PlaylistAttributes extends Record< string, unknown > {
 	type: string;
 	order: string;
+	repeatMode: RepeatMode;
 	showTracklist: boolean;
 	showImages: boolean;
 	showPlayButtonArtwork: boolean;
@@ -95,6 +98,7 @@ export interface PlaylistViewContext {
 	labelSelectTrack: string;
 	showPlayButtonArtwork?: boolean;
 	waveformStyle?: WaveformStyle;
+	repeatMode?: RepeatMode;
 	tracks: string[];
 }
 
@@ -105,6 +109,7 @@ export interface PlaylistPlayerEntry {
 		artworkEl?: HTMLImageElement | null;
 		play: () => Promise< void > | undefined;
 		pause: () => void;
+		seekTo?: ( seconds: number ) => void;
 		loadTrack: (
 			url: string,
 			title?: string,

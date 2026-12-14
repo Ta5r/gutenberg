@@ -180,14 +180,28 @@ function initPlayer(
 		waveformStyle: context.waveformStyle,
 		showPlayButtonArtwork,
 		onEnded: () => {
-			// Advance to next track (autoPlay handles playback).
+			const repeatMode = context.repeatMode ?? 'none';
+			if ( repeatMode === 'track' ) {
+				player.instance.seekTo?.( 0 );
+				player.instance.play()?.catch( logPlayError );
+				return;
+			}
+			// Advance to next track, or wrap to first when repeating the playlist.
 			const currentIndex = context.tracks.findIndex(
 				( trackId ) => trackId === context.currentId
 			);
-			const nextTrack = context.tracks[ currentIndex + 1 ];
-			if ( nextTrack ) {
-				context.currentId = nextTrack;
+			const nextTrack =
+				context.tracks[ currentIndex + 1 ] ??
+				( repeatMode === 'playlist' ? context.tracks[ 0 ] : undefined );
+			if ( ! nextTrack ) {
+				return;
 			}
+			if ( nextTrack === context.currentId ) {
+				player.instance.seekTo?.( 0 );
+				player.instance.play()?.catch( logPlayError );
+				return;
+			}
+			context.currentId = nextTrack;
 		},
 	} );
 	const setIsPlaying = ( isPlaying: boolean ) => {

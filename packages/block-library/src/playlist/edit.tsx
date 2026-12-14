@@ -36,6 +36,7 @@ import type {
 	PlaylistAttributes,
 	PlaylistEditProps,
 	PlaylistTrackData,
+	RepeatMode,
 	WaveformStyle,
 } from './types';
 import type { PlaylistTrackAttributes } from '../playlist-track/types';
@@ -49,6 +50,14 @@ const FILE_LIST_OBJECT_NAME = '[object FileList]';
 const ORDER_ITEMS = [
 	{ label: __( 'Descending' ), value: 'desc' },
 	{ label: __( 'Ascending' ), value: 'asc' },
+];
+const REPEAT_MODE_ITEMS: { label: string; value: RepeatMode }[] = [
+	{ label: _x( 'Off', 'playlist repeat mode' ), value: 'none' },
+	{
+		label: _x( 'Repeat playlist', 'playlist repeat mode' ),
+		value: 'playlist',
+	},
+	{ label: _x( 'Repeat track', 'playlist repeat mode' ), value: 'track' },
 ];
 const WAVEFORM_STYLE_ITEMS: { label: string; value: WaveformStyle }[] = [
 	{ label: _x( 'Bars', 'waveform style option' ), value: 'bars' },
@@ -85,6 +94,7 @@ const PlaylistEdit = ( {
 }: PlaylistEditProps ) => {
 	const {
 		order,
+		repeatMode = 'none',
 		showTracklist,
 		showNumbers,
 		showImages,
@@ -100,6 +110,9 @@ const PlaylistEdit = ( {
 	const selectedOrderItem =
 		ORDER_ITEMS.find( ( item ) => item.value === order ) ??
 		ORDER_ITEMS[ 0 ];
+	const selectedRepeatModeItem =
+		REPEAT_MODE_ITEMS.find( ( item ) => item.value === repeatMode ) ??
+		REPEAT_MODE_ITEMS[ 0 ];
 
 	const blockProps = useBlockProps();
 	const waveformPanelId = `${ clientId }-waveform`;
@@ -330,16 +343,21 @@ const PlaylistEdit = ( {
 		tracks.find( ( track ) => track.clientId === currentTrackClientId ) ??
 		tracks[ 0 ];
 
-	// Handle track end - advance to next track or loop to first.
+	// Handle track end - advance to next track based on repeatMode.
 	const onTrackEnded = useCallback( () => {
+		if ( repeatMode === 'track' ) {
+			return;
+		}
 		const currentIndex = tracks.findIndex(
 			( track ) => track.clientId === currentTrackClientId
 		);
-		const nextTrack = tracks[ currentIndex + 1 ] || tracks[ 0 ];
+		const nextTrack =
+			tracks[ currentIndex + 1 ] ??
+			( repeatMode === 'playlist' ? tracks[ 0 ] : undefined );
 		if ( nextTrack?.clientId ) {
 			setCurrentTrackClientId( nextTrack.clientId );
 		}
-	}, [ currentTrackClientId, setCurrentTrackClientId, tracks ] );
+	}, [ currentTrackClientId, repeatMode, setCurrentTrackClientId, tracks ] );
 
 	const onChangeOrder = useCallback(
 		( trackOrder: string ) => {
@@ -685,6 +703,27 @@ const PlaylistEdit = ( {
 							} }
 						/>
 					</ToolsPanelItem>
+					<ToolsPanelItem
+						label={ __( 'Repeat' ) }
+						isShownByDefault
+						hasValue={ () => repeatMode !== 'none' }
+						onDeselect={ () =>
+							setAttributes( { repeatMode: 'none' } )
+						}
+					>
+						<SelectControl
+							label={ __( 'Repeat' ) }
+							value={ selectedRepeatModeItem }
+							items={ REPEAT_MODE_ITEMS }
+							onValueChange={ ( item ) => {
+								if ( item && item !== selectedRepeatModeItem ) {
+									setAttributes( {
+										repeatMode: item.value as RepeatMode,
+									} );
+								}
+							} }
+						/>
+					</ToolsPanelItem>
 				</ToolsPanel>
 			</InspectorControls>
 			<InspectorControls group="styles">
@@ -765,6 +804,10 @@ const PlaylistEdit = ( {
 						backgroundColor={ waveformBackgroundColor }
 						backgroundGradient={ waveformBackgroundGradientValue }
 						onEnded={ onTrackEnded }
+						loop={
+							repeatMode === 'track' ||
+							( repeatMode === 'playlist' && tracks.length === 1 )
+						}
 						showPlayButtonArtwork={ showPlayButtonArtwork === true }
 					/>
 				</Disabled>

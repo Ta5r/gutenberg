@@ -164,6 +164,10 @@ function render_block_core_playlist( $attributes, $content, $block ) {
 	};
 
 	$waveform_style = $attributes['waveformStyle'] ?? 'bars';
+	$repeat_mode    = $attributes['repeatMode'] ?? 'none';
+	if ( ! in_array( $repeat_mode, array( 'none', 'playlist', 'track' ), true ) ) {
+		$repeat_mode = 'none';
+	}
 
 	if ( $processor->next_tag( 'figure' ) ) {
 		$processor->block_core_playlist_insert_after( $html );
@@ -177,6 +181,7 @@ function render_block_core_playlist( $attributes, $content, $block ) {
 					'isPlaying'             => false,
 					'tracks'                => $playlist_tracks,
 					'waveformStyle'         => $waveform_style,
+					'repeatMode'            => $repeat_mode,
 					'showPlayButtonArtwork' => $show_play_button_artwork,
 					'labelPauseTrack'       => __( 'Pause' ),
 					'labelSelectTrack'      => __( 'Play' ),

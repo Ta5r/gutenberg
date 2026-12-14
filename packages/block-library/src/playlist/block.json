@@ -17,6 +17,11 @@
 			"type": "string",
 			"default": "asc"
 		},
+		"repeatMode": {
+			"type": "string",
+			"enum": [ "none", "playlist", "track" ],
+			"default": "none"
+		},
 		"showTracklist": {
 			"type": "boolean",
 			"default": true

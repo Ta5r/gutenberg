@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useDispatch, useSelect } from '@wordpress/data';
 import PlaylistEdit from '../edit';
 import type { PlaylistAttributes } from '../types';
@@ -13,6 +13,13 @@ interface MockTrackBlock {
 
 let mediaPlaceholderProps: Record< string, unknown > | undefined;
 let mediaReplaceFlowProps: Record< string, unknown > | undefined;
+let waveformPlayerProps:
+	| {
+			src?: string;
+			loop?: boolean;
+			onEnded?: () => void;
+	  }
+	| undefined;
 // The tracks the playlist holds. The inner blocks mock renders these, so a
 // test can look at what ended up in the tracklist.
 let mockTracks: MockTrackBlock[] = [];
@@ -97,12 +104,20 @@ vi.mock( import( '../../utils/hooks' ), () => ( {
 } ) );
 
 vi.mock( import( '../../utils/waveform-player' ), () => ( {
-	WaveformPlayer: () => <div />,
+	WaveformPlayer: ( props: {
+		src?: string;
+		loop?: boolean;
+		onEnded?: () => void;
+	} ) => {
+		waveformPlayerProps = props;
+		return <div data-testid="waveform-player" />;
+	},
 } ) );
 
 const defaultAttributes: PlaylistAttributes = {
 	type: 'audio',
 	order: 'asc',
+	repeatMode: 'none',
 	showTracklist: true,
 	showNumbers: true,
 	showImages: true,
@@ -146,6 +161,7 @@ describe( 'PlaylistEdit', () => {
 	beforeEach( () => {
 		mediaPlaceholderProps = undefined;
 		mediaReplaceFlowProps = undefined;
+		waveformPlayerProps = undefined;
 		replaceInnerBlocks = vi.fn();
 		insertBlocks = vi.fn();
 		selectBlock = vi.fn();
@@ -287,5 +303,122 @@ describe( 'PlaylistEdit', () => {
 
 		expect( trackClientIds() ).toEqual( [ 'track-1', 'new-track' ] );
 		expect( selectBlock ).toHaveBeenCalledWith( 'new-track' );
+	} );
+
+	describe( 'repeatMode', () => {
+		const twoTracks: MockTrackBlock[] = [
+			{
+				clientId: 'track-1',
+				attributes: {
+					id: 1,
+					src: 'https://example.com/one.mp3',
+					title: 'First track',
+				},
+			},
+			{
+				clientId: 'track-2',
+				attributes: {
+					id: 2,
+					src: 'https://example.com/two.mp3',
+					title: 'Second track',
+				},
+			},
+		];
+
+		it( 'stops at the last track when repeatMode is none', () => {
+			trackStore( twoTracks );
+			render(
+				<PlaylistEdit
+					attributes={ { ...defaultAttributes, repeatMode: 'none' } }
+					clientId="playlist-1"
+					insertBlocksAfter={ vi.fn() }
+					isSelected={ false }
+					setAttributes={ vi.fn() }
+					name="core/playlist"
+					context={ {} }
+					className=""
+				/>
+			);
+
+			expect( waveformPlayerProps?.src ).toBe(
+				'https://example.com/one.mp3'
+			);
+			expect( waveformPlayerProps?.loop ).toBe( false );
+
+			// Advance to track 2.
+			act( () => {
+				waveformPlayerProps?.onEnded?.();
+			} );
+			expect( waveformPlayerProps?.src ).toBe(
+				'https://example.com/two.mp3'
+			);
+
+			// Ending track 2 with repeatMode 'none' stays on track 2.
+			act( () => {
+				waveformPlayerProps?.onEnded?.();
+			} );
+			expect( waveformPlayerProps?.src ).toBe(
+				'https://example.com/two.mp3'
+			);
+		} );
+
+		it( 'wraps back to the first track when repeatMode is playlist', () => {
+			trackStore( twoTracks );
+			render(
+				<PlaylistEdit
+					attributes={ {
+						...defaultAttributes,
+						repeatMode: 'playlist',
+					} }
+					clientId="playlist-1"
+					insertBlocksAfter={ vi.fn() }
+					isSelected={ false }
+					setAttributes={ vi.fn() }
+					name="core/playlist"
+					context={ {} }
+					className=""
+				/>
+			);
+
+			act( () => {
+				waveformPlayerProps?.onEnded?.();
+			} );
+			expect( waveformPlayerProps?.src ).toBe(
+				'https://example.com/two.mp3'
+			);
+
+			// Ending track 2 wraps back to track 1.
+			act( () => {
+				waveformPlayerProps?.onEnded?.();
+			} );
+			expect( waveformPlayerProps?.src ).toBe(
+				'https://example.com/one.mp3'
+			);
+			expect( waveformPlayerProps?.loop ).toBe( false );
+		} );
+
+		it( 'enables loop on WaveformPlayer when repeatMode is track', () => {
+			trackStore( twoTracks );
+			render(
+				<PlaylistEdit
+					attributes={ { ...defaultAttributes, repeatMode: 'track' } }
+					clientId="playlist-1"
+					insertBlocksAfter={ vi.fn() }
+					isSelected={ false }
+					setAttributes={ vi.fn() }
+					name="core/playlist"
+					context={ {} }
+					className=""
+				/>
+			);
+
+			expect( waveformPlayerProps?.loop ).toBe( true );
+			act( () => {
+				waveformPlayerProps?.onEnded?.();
+			} );
+			expect( waveformPlayerProps?.src ).toBe(
+				'https://example.com/one.mp3'
+			);
+		} );
 	} );
 } );

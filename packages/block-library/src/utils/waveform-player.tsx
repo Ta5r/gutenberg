@@ -4,6 +4,7 @@ import { __, _x } from '@wordpress/i18n';
 import {
 	applyWaveformPlayerStyles,
 	initWaveformPlayer,
+	logPlayError,
 	setupPlayButtonArtwork,
 	updateSeekControlLabel,
 } from './waveform-utils';
@@ -80,6 +81,7 @@ function updatePlayerMetadata(
  * @param props.textColor             - The player text color.
  * @param props.waveformStyle         - Waveform style (bars, mirror, line, blocks, dots, seekbar).
  * @param props.onEnded               - Callback when the track finishes playing.
+ * @param props.loop                  - Whether to loop the active track.
  * @param props.showPlayButtonArtwork - Whether to show artwork on the play button.
  * @return The WaveformPlayer element.
  */
@@ -96,19 +98,27 @@ export function WaveformPlayer( {
 	textColor,
 	waveformStyle,
 	onEnded,
+	loop = false,
 	showPlayButtonArtwork = false,
 }: WaveformPlayerProps ) {
+	// Ref for the WaveformPlayer instance
+	const playerRef = useRef< InitializedWaveformPlayer | undefined >(
+		undefined
+	);
+
 	// Store onEnded in a stable callback so it doesn't need to be a useRefEffect dependency.
 	// The callback changes reference on every render (its dependency chain
 	// includes an unstable array), which would cause useRefEffect to destroy
 	// and recreate the entire player on every re-render, making it disappear
 	// during editor resizes.
-	const onEndedEvent = useEvent( onEnded );
-
-	// Ref for the WaveformPlayer instance
-	const playerRef = useRef< InitializedWaveformPlayer | undefined >(
-		undefined
-	);
+	const onEndedEvent = useEvent( () => {
+		if ( loop && playerRef.current?.instance ) {
+			playerRef.current.instance.seekTo( 0 );
+			playerRef.current.instance.play()?.catch( logPlayError );
+			return;
+		}
+		onEnded?.();
+	} );
 
 	// WaveformPlayer needs an audio source on init, but the source may change
 	// throughout its lifetime.
