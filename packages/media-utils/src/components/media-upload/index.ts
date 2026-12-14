@@ -457,6 +457,11 @@ class MediaUpload extends Component< MediaUploadProps > {
 		} else {
 			onSelect( slimImageObject( selectedImages.models[ 0 ].toJSON() ) );
 		}
+
+		invalidateAttachmentResolutions( { select, dispatch } as Pick<
+			DataRegistry,
+			'select' | 'dispatch'
+		> );
 	}
 
 	onSelect() {
@@ -464,6 +469,11 @@ class MediaUpload extends Component< MediaUploadProps > {
 		// Get media attachment details from the frame state.
 		const attachment = this.frame.state().get( 'selection' ).toJSON();
 		onSelect( multiple ? attachment : attachment[ 0 ] );
+
+		invalidateAttachmentResolutions( { select, dispatch } as Pick<
+			DataRegistry,
+			'select' | 'dispatch'
+		> );
 	}
 
 	onOpen() {

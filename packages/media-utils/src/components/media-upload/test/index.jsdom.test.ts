@@ -62,4 +62,63 @@ describe( 'MediaUpload', () => {
 			expect( instance.frame.detach ).toHaveBeenCalledTimes( 1 );
 		} );
 	} );
+
+	describe( 'onSelect', () => {
+		it( 'calls props.onSelect and invalidates cached attachment resolutions', () => {
+			const onSelect = vi.fn();
+			const instance = new MediaUpload( { ...props, onSelect } );
+			instance.frame = {
+				state: () => ( {
+					get: () => ( {
+						toJSON: () => [ { id: 42, url: 'cropped.jpg' } ],
+					} ),
+				} ),
+			} as unknown as MediaFrame;
+
+			instance.onSelect();
+
+			expect( onSelect ).toHaveBeenCalledWith( {
+				id: 42,
+				url: 'cropped.jpg',
+			} );
+			expect( invalidateAttachmentResolutions ).toHaveBeenCalledTimes(
+				1
+			);
+			expect( invalidateAttachmentResolutions ).toHaveBeenCalledWith( {
+				select,
+				dispatch,
+			} );
+		} );
+	} );
+
+	describe( 'onUpdate', () => {
+		it( 'calls props.onSelect and invalidates cached attachment resolutions', () => {
+			const onSelect = vi.fn();
+			const instance = new MediaUpload( { ...props, onSelect } );
+			instance.frame = {
+				state: () => ( {
+					get: () => ( {
+						models: [
+							{
+								toJSON: () => ( {
+									id: 42,
+									url: 'cropped.jpg',
+								} ),
+							},
+						],
+					} ),
+				} ),
+			} as unknown as MediaFrame;
+
+			instance.onUpdate();
+
+			expect( onSelect ).toHaveBeenCalledWith( {
+				id: 42,
+				url: 'cropped.jpg',
+			} );
+			expect( invalidateAttachmentResolutions ).toHaveBeenCalledTimes(
+				1
+			);
+		} );
+	} );
 } );

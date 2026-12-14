@@ -13,7 +13,7 @@ import {
 } from '@wordpress/components';
 import { isBlobURL, getBlobTypeByURL } from '@wordpress/blob';
 import { store as coreStore, type Attachment } from '@wordpress/core-data';
-import { useSelect, useDispatch } from '@wordpress/data';
+import { useSelect, useDispatch, useRegistry } from '@wordpress/data';
 import {
 	useCallback,
 	useEffect,
@@ -45,6 +45,7 @@ import { store as noticesStore } from '@wordpress/notices';
 import MediaUpload from '../media-upload';
 import { MediaUploadModal } from '../media-upload-modal';
 import { uploadMedia } from '../../utils/upload-media';
+import { invalidateAttachmentResolutions } from '../../utils/invalidate-attachment-resolutions';
 import type { MediaEditProps } from './types';
 import useMovingAnimation from './use-moving-animation';
 
@@ -757,6 +758,7 @@ export function MediaEditControl< Item >( {
 	}, [ stableAttachments, value ] );
 	const { createErrorNotice } = useDispatch( noticesStore );
 	const { receiveEntityRecords } = useDispatch( coreStore );
+	const registry = useRegistry();
 	// Support one upload action at a time for now.
 	const [ targetItemId, setTargetItemId ] = useState< number >();
 	// Deferred open: the legacy class-based MediaUpload reads props
@@ -974,6 +976,11 @@ export function MediaEditControl< Item >( {
 					// warning.
 					unstableFeaturedImageFlow={ featuredImageFlow }
 					onSelect={ ( selectedMedia: any ) => {
+						// Cropping or editing an attachment in the media
+						// library modal can mutate the image under the same ID.
+						// Invalidate cached attachment resolutions so both this
+						// field and canvas blocks (e.g. Site Logo) re-fetch.
+						invalidateAttachmentResolutions( registry );
 						if ( ! multiple ) {
 							onChangeControl( selectedMedia.id );
 							setTargetItemId( undefined );
