@@ -3,7 +3,7 @@
 	"apiVersion": 3,
 	"name": "core/tab-panel",
 	"title": "Tab Panel",
-	"description": "Content for a tab in a tabbed interface.",
+	"description": "Content for an individual tab in a tabbed interface. Styles here apply to this tab panel only.",
 	"category": "design",
 	"textdomain": "default",
 	"attributes": {

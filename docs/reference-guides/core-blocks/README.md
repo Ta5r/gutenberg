@@ -956,7 +956,7 @@ Add white space between blocks and customize its height.
 
 ## Tab List
 
-Display the tab buttons for a tabbed interface.
+Display the tab buttons for a tabbed interface. Styles here apply to the tab list and buttons.
 
 -	**Name:** [core/tab-list](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/core-block-tab-list/)
 -	**Category:** [design](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/)
@@ -966,7 +966,7 @@ Display the tab buttons for a tabbed interface.
 
 ## Tab Panel
 
-Content for a tab in a tabbed interface.
+Content for an individual tab in a tabbed interface. Styles here apply to this tab panel only.
 
 -	**Name:** [core/tab-panel](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/core-block-tab-panel/)
 -	**Category:** [design](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/)
@@ -976,7 +976,7 @@ Content for a tab in a tabbed interface.
 
 ## Tab Panels
 
-Container for tab panel content in a tabbed interface.
+Container for all tab panels in a tabbed interface. Styles here apply to all tab panels at once.
 
 -	**Name:** [core/tab-panels](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/core-block-tab-panels/)
 -	**Category:** [design](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/)
@@ -1005,7 +1005,7 @@ Summarize your post with a list of headings. Add HTML anchors to Heading blocks 
 
 ## Tabs
 
-Display content in a tabbed interface to help users navigate detailed content with ease.
+Display content in a tabbed interface. Styles here apply to the overall Tabs container.
 
 -	**Name:** [core/tabs](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/core-block-tabs/)
 -	**Category:** [design](https://developer.wordpress.org/block-editor/reference-guides/core-blocks/core-blocks-design/)

@@ -3,7 +3,7 @@
 	"apiVersion": 3,
 	"name": "core/tabs",
 	"title": "Tabs",
-	"description": "Display content in a tabbed interface to help users navigate detailed content with ease.",
+	"description": "Display content in a tabbed interface. Styles here apply to the overall Tabs container.",
 	"category": "design",
 	"textdomain": "default",
 	"allowedBlocks": [ "core/tab-list", "core/tab-panels" ],
